@@ -6,6 +6,7 @@ from django.db import transaction
 from django.db.models import Count, Q, QuerySet
 from django.utils import timezone
 
+from posthog.models.activity_logging.activity_log import Change, Detail, log_activity
 from posthog.models.integration import (
     GitHubIntegration,
     GitLabIntegration,
@@ -13,6 +14,7 @@ from posthog.models.integration import (
     JiraIntegration,
     LinearIntegration,
 )
+from posthog.models.user import User
 from posthog.models.utils import UUIDT
 
 from products.error_tracking.backend.models import (
@@ -349,11 +351,18 @@ def get_or_create_settings(team_id: int) -> ErrorTrackingSettings:
     return settings
 
 
-def update_settings(team_id: int, fields: dict[str, int | bool | None]) -> ErrorTrackingSettings:
+def update_settings(
+    team_id: int, fields: dict[str, int | bool | None], *, user: User, was_impersonated: bool
+) -> ErrorTrackingSettings:
     from posthog.models.team.team import Team  # noqa: PLC0415 — avoids an error_tracking <-> Team import cycle
 
     settings = get_or_create_settings(team_id)
     updates = {key: value for key, value in fields.items() if key in SETTINGS_FIELDS}
+    changes = [
+        Change(type="ErrorTrackingSettings", field=key, before=getattr(settings, key), after=value, action="changed")
+        for key, value in updates.items()
+        if getattr(settings, key) != value
+    ]
     with transaction.atomic():
         for key, value in updates.items():
             setattr(settings, key, value)
@@ -365,6 +374,17 @@ def update_settings(team_id: int, fields: dict[str, int | bool | None]) -> Error
                 autocapture_exceptions_opt_in=updates["autocapture_exceptions_opt_in"],
                 updated_at=timezone.now(),
             )
+    if changes:
+        log_activity(
+            organization_id=Team.objects.values_list("organization_id", flat=True).get(id=team_id),
+            team_id=team_id,
+            user=user,
+            was_impersonated=was_impersonated,
+            item_id=str(team_id),
+            scope="ErrorTrackingSettings",
+            activity="updated",
+            detail=Detail(changes=changes),
+        )
     return settings
 
 

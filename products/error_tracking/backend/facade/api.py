@@ -12,6 +12,7 @@ from django.db.models import QuerySet
 import posthoganalytics
 
 from posthog.event_usage import groups
+from posthog.models.user import User
 
 from .. import logic, weekly_digest
 from ..models import (
@@ -195,8 +196,12 @@ def get_settings(team_id: int) -> contracts.ErrorTrackingSettings:
     return _to_settings(logic.get_or_create_settings(team_id))
 
 
-def update_settings(team_id: int, fields: dict[str, int | bool | None]) -> contracts.ErrorTrackingSettings:
-    return _to_settings(logic.update_settings(team_id=team_id, fields=fields))
+def update_settings(
+    team_id: int, fields: dict[str, int | bool | None], *, user: User, was_impersonated: bool
+) -> contracts.ErrorTrackingSettings:
+    return _to_settings(
+        logic.update_settings(team_id=team_id, fields=fields, user=user, was_impersonated=was_impersonated)
+    )
 
 
 def _to_spike_detection_config(config) -> contracts.ErrorTrackingSpikeDetectionConfig:
